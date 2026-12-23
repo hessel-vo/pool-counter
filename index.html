@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Pool score counter</title>
-<meta name="claude:search" content="A score counter for pool and billiards games. Pick the number of players from a triangle rack of balls, then tap the left or right side of each player's card to change the score. A crown marks the leader, and Last ball shows what each player needs to win or tie, with Tie and Win buttons and a winner celebration. Cards look like stretched solid and striped pool balls on teal cloth, with Double and Triple streak animations. Also known as a scoreboard, scorekeeper or point tracker.">
+<meta name="claude:search" content="A score counter for pool and billiards games. Pick the number of players from a triangle rack of balls, then tap the left or right side of each player's card to change the score. A crown marks the leader, and Last ball shows what each player needs to win or tie, with Tie and Win buttons and a winner celebration. Ball clicks and a fanfare play, with a mute button. Cards look like stretched solid and striped pool balls on teal cloth, with Double and Triple streak animations. Also known as a scoreboard, scorekeeper or point tracker.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Bowlby+One&display=swap">
 <style>
@@ -110,11 +110,13 @@ input.spot { width: 120px; border: 0; user-select: text; }
   padding: calc(24px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 .rays { position: fixed; left: 50%; top: 40%; width: 220vmax; height: 220vmax; margin: -110vmax; border-radius: 50%; pointer-events: none; background: repeating-conic-gradient(rgb(255 255 255 / .09) 0 10deg, transparent 10deg 20deg); }
-.champ { position: relative; width: min(46vw, 28vh, 210px); min-width: 110px; margin-top: 60px; flex: none; }
+.champ { position: relative; z-index: 2; width: min(46vw, 28vh, 210px); min-width: 110px; margin-top: 60px; flex: none; }
 .champ .ball { width: 100%; box-shadow: inset -12px -16px 26px rgb(0 0 0 / .34), 0 12px 18px rgb(0 0 0 / .35); }
-.champ .ball span { font-size: min(11vw, 7vh, 50px); }
+.champ .ball span { font-size: calc(min(11vw, 7vh, 50px) * var(--fit, 1)); width: 56%; align-content: center; gap: .1em; }
+.champ b { font-weight: 400; }
+.champ small { font: 700 min(5.5vw, 3.4vh, 25px)/1 var(--ui); }
 .champ .crown { position: absolute; width: 66%; left: 17%; bottom: 91%; }
-#win h2 { position: relative; margin: 28px 0 0; max-width: 100%; font: 400 clamp(1.6rem, 8vw, 3.25rem)/1.1 var(--display); text-wrap: balance; overflow-wrap: anywhere; }
+#win h2 { position: relative; z-index: 2; margin: 28px 0 0; max-width: 100%; font: 400 clamp(1.6rem, 8vw, 3.25rem)/1.1 var(--display); text-wrap: balance; overflow-wrap: anywhere; }
 #win h2 b { display: block; font-weight: 400; font-size: 1.35em; color: #ffd23f; -webkit-text-stroke: .16em #1d1a22; paint-order: stroke fill; margin-top: .1em; }
 .win-actions { position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 32px; }
 .win-actions button { min-height: 52px; padding: 0 13px; border-radius: 26px; background: var(--rail); color: var(--rail-text); font-size: 1.0625rem; }
@@ -128,9 +130,11 @@ input.spot { width: 120px; border: 0; user-select: text; }
 .sights { display: flex; justify-content: space-evenly; padding-top: 7px; }
 .sights i { width: 7px; height: 7px; background: var(--sight); transform: rotate(45deg); }
 .actions { display: flex; justify-content: center; max-width: 640px; margin: auto; }
-.actions button { flex: 1 1 auto; padding: 0 4px; white-space: nowrap; min-height: 54px; border-radius: 10px; font-size: 1.0625rem; }
+.actions button { flex: 1 1 auto; padding: 0 3px; white-space: nowrap; min-height: 54px; border-radius: 10px; font-size: clamp(.9rem, 4.4vw, 1.0625rem); }
+#mute { flex: 0 0 40px; display: grid; place-items: center; }
+#mute svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .actions button:active { background: var(--rail-press); }
-.actions button[aria-pressed="true"] { background: var(--sight); color: #2b170e; margin: 5px 2px; min-height: 44px; }
+#last[aria-pressed="true"] { background: var(--sight); color: #2b170e; margin: 5px 2px; min-height: 44px; }
 .actions button:disabled { opacity: .45; cursor: default; background: none; }
 </style>
 </head>
@@ -152,6 +156,7 @@ input.spot { width: 120px; border: 0; user-select: text; }
       <button id="last" aria-pressed="false">Last ball</button>
       <button id="rematch">Rematch</button>
       <button id="new">New game</button>
+      <button id="mute" aria-label="Sound"></button>
     </div>
   </div>
   <div id="win" role="dialog" aria-modal="true" aria-labelledby="win-title" tabindex="-1" hidden>
@@ -206,6 +211,102 @@ input.spot { width: 120px; border: 0; user-select: text; }
     node.style.setProperty('--name', stripe ? 'var(--ink)' : on);
   }
 
+  // Sound, all synthesised. Phones allow audio only after a tap, so the context starts on the first sound.
+  const MUTE_KEY = 'pool-score-counter-muted';
+  let muted = false, ctx = null, master = null, noise = null, winBus = null;
+  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { /* sound on */ }
+
+  function audio() {
+    if (muted) return false;
+    try {
+      if (!ctx) {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const limit = ctx.createDynamicsCompressor();
+        limit.threshold.value = -14; limit.ratio.value = 8; limit.attack.value = .002;
+        master = ctx.createGain(); master.gain.value = 1.3;
+        master.connect(limit).connect(ctx.destination);
+        noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const d = noise.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      if (ctx.state !== 'running') { const p = ctx.resume(); if (p) p.catch(() => {}); }
+      return true;
+    } catch (e) { return false; }
+  }
+  // Volume envelope: quick rise, exponential fall.
+  function env(t, vol, dur, out, attack = .001) {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(.0001, t + attack + dur);
+    g.connect(out || master);
+    return g;
+  }
+  function tone(t, freq, vol, dur, { type = 'sine', to, out, attack } = {}) {
+    const o = ctx.createOscillator();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    o.connect(env(t, vol, dur, out, attack));
+    o.start(t); o.stop(t + dur + .1);
+  }
+  function hiss(t, type, freq, vol, dur, { out, attack, q = 1 } = {}) {
+    const n = ctx.createBufferSource(), f = ctx.createBiquadFilter();
+    n.buffer = noise; n.loop = true;
+    f.type = type; f.frequency.value = freq; f.Q.value = q;
+    n.connect(f).connect(env(t, vol, dur, out, attack));
+    n.start(t, Math.random() * .5); n.stop(t + dur + (attack || 0) + .1);
+  }
+  // Two hard balls meeting: a tiny noise tick plus fast-fading high tones.
+  function clack(t, pitch = 1, vol = 1, out) {
+    const f = 1500 * pitch * (.98 + Math.random() * .04);
+    hiss(t, 'bandpass', 3800, .5 * vol, .012, { out });
+    tone(t, f, .6 * vol, .07, { out });
+    tone(t, f * 1.83, .25 * vol, .035, { out });
+    tone(t, 240, .2 * vol, .05, { out });
+  }
+  function ding(t, vol = .16, out) {
+    tone(t, 1568, vol, .7, { out });
+    tone(t, 2349, vol * .6, .5, { out });
+    tone(t, 4186, vol * .25, .25, { out });
+  }
+  // Streak pitch climbs a major scale and stops one octave up, from the 8th hit on.
+  const STEPS = [0, 2, 4, 5, 7, 9, 11, 12];
+  const sound = {
+    hit(streak) { if (audio()) clack(ctx.currentTime, 2 ** (STEPS[Math.min(streak, STEPS.length) - 1] / 12)); },
+    minus() { if (audio()) { const t = ctx.currentTime; tone(t, 260, .5, .13, { to: 110 }); hiss(t, 'lowpass', 500, .3, .06); } },
+    crown() { if (audio()) ding(ctx.currentTime + .5, .12); },
+    tie() { if (audio()) { const t = ctx.currentTime; clack(t); clack(t + .13); [523, 659, 784].forEach(f => tone(t + .24, f, .13, .5, { type: 'triangle', attack: .01 })); } },
+    rack() { if (audio()) { const t = ctx.currentTime; clack(t, .9); for (let i = 0; i < 8; i++) clack(t + .03 + Math.random() * .32, .85 + Math.random() * .5, .5 - i * .045); } },
+    win(moving) {
+      if (!audio()) return;
+      const t = ctx.currentTime, out = winBus = ctx.createGain();
+      out.connect(master);
+      const land = t + (moving ? 1.11 : .05);
+      if (moving) {
+        hiss(t, 'lowpass', 260, .7, .35, { out, attack: .45 }); // ball rolling in
+        clack(t + .68, .8, .7, out);
+      }
+      ding(land, .2, out);
+      const f0 = land + .12;
+      [[523, 0], [523, .13], [523, .26], [659, .39], [784, .56], [1047, .74]].forEach(([f, d], i) => {
+        const len = i === 5 ? .95 : .17;
+        tone(f0 + d, f, .15, len, { type: 'triangle', out, attack: .012 });
+        tone(f0 + d, f / 2, .07, len, { type: 'square', out, attack: .012 });
+      });
+      [659, 784].forEach(f => tone(f0 + .74, f, .1, .95, { type: 'triangle', out, attack: .012 }));
+      if (moving) for (let i = 0; i < 16; i++) { // confetti pops
+        const p = land + (i < 2 ? i * .09 : .3 + Math.random() * 2.2), v = i < 2 ? .5 : .12 + Math.random() * .1;
+        hiss(p, 'bandpass', 900 + Math.random() * 1400, v, .05, { out });
+        tone(p, 500 + Math.random() * 400, v * .6, .06, { to: 130, out });
+      }
+    },
+    stopWin() { if (winBus) { winBus.disconnect(); winBus = null; } }
+  };
+  function showMute() {
+    $('mute').setAttribute('aria-pressed', !muted);
+    $('mute').innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5Z" fill="currentColor"/><path d="${muted ? 'm16 9.5 5 5m0-5-5 5' : 'M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11'}"/></svg>`;
+  }
+
   function buildRack() {
     let n = 0;
     for (let r = 1; r <= 5; r++) {
@@ -227,6 +328,7 @@ input.spot { width: 120px; border: 0; user-select: text; }
     const a = shuffled(POOL), b = shuffled(ANIMALS);
     state = { players: Array.from({ length: count }, (_, i) => ({ name: a[i] + ' ' + b[i], score: 0 })), turn: { i: -1, n: 0 }, last: false };
     buildBoard(); show('game'); save();
+    sound.rack();
   }
 
   function show(view) {
@@ -285,9 +387,11 @@ input.spot { width: 120px; border: 0; user-select: text; }
       c.need.textContent = p.score === top || state.duel ? '' : `${x + 1} to win, ${x} to tie`;
     });
     if (animate && !calm.matches) fresh.forEach(c => fly(c, before));
+    const newLeader = fresh.length > 0;
     $('undo').disabled = !history.length;
     $('last').setAttribute('aria-pressed', !!state.last);
     showWinner(animate);
+    return newLeader;
   }
 
   function tie(i) {
@@ -298,30 +402,35 @@ input.spot { width: 120px; border: 0; user-select: text; }
     state.turn = { i: -1, n: 0 };
     update(); save();
     $('board').scrollTop = 0;
+    sound.tie();
     shout(i, 'TIED!!', 3);
     say(`${state.players[i].name} ties. ${state.duel.length} players left.`);
   }
 
   function win(i) {
     remember();
+    // Winning on the last ball beats the top score by one. After a tie, the tied score stands.
+    if (!state.duel) state.players[i].score = Math.max(...state.players.map(p => p.score)) + 1;
     state.winner = i;
     update(); save();
-    say(state.players[i].name + ' wins!');
+    say(`${state.players[i].name} wins with ${state.players[i].score}!`);
   }
 
   let wonAt = 0;
   function showWinner(animate) {
     const i = state.winner, on = i != null, box = $('win');
     $('board').inert = $('rail').inert = on;
-    if (!on) { box.hidden = true; $('paper').replaceChildren(); return; }
+    if (!on) { sound.stopWin(); box.hidden = true; $('paper').replaceChildren(); return; }
     if (!box.hidden) return;
     paint($('champ-ball'), i);
-    $('champ-ball').firstChild.textContent = i + 1;
+    const score = String(state.players[i].score), spot = $('champ-ball').firstChild;
+    spot.replaceChildren(el('b', '', score), el('small', '', score === '1' ? 'pt' : 'pts'));
+    spot.style.setProperty('--fit', Math.min(1, 2 / score.length));
     $('win-title').firstChild.textContent = state.players[i].name;
     box.hidden = false;
     box.focus({ preventScroll: true });
     wonAt = animate ? performance.now() : 0;
-    if (animate && !calm.matches) celebrate();
+    if (animate) { sound.win(!calm.matches); if (!calm.matches) celebrate(); }
   }
 
   // The winner's ball rolls in, the crown drops on it, then confetti.
@@ -389,7 +498,9 @@ input.spot { width: 120px; border: 0; user-select: text; }
     p.score += d;
     if (d > 0) state.turn = { i, n: t.i === i ? t.n + 1 : 1 };
     else state.turn = t.i === i ? { i, n: Math.max(0, t.n - 1) } : { i: -1, n: 0 }; // same player: a correction
-    update(); save();
+    const newLeader = update(); save();
+    if (d > 0) sound.hit(state.turn.n); else sound.minus();
+    if (d > 0 && newLeader) sound.crown();
     roll(i, d);
     const n = state.turn.n;
     if (d > 0 && n > 1) { const text = SHOUTS[n] || n + ' IN A ROW!!'; shout(i, text, n); say(`${text} ${p.name}, ${p.score}`); }
@@ -480,6 +591,7 @@ input.spot { width: 120px; border: 0; user-select: text; }
     state.turn = { i: -1, n: 0 };
     state.last = false; state.duel = null; state.winner = null;
     update(); save(); say('Rematch started. Scores are back to 0.');
+    sound.rack();
     if (!calm.matches) cards.forEach((c, i) => c.card.animate([{ transform: 'none' }, { transform: 'scale(.9) rotate(-2deg)' }, { transform: 'scale(1.03)' }, { transform: 'none' }], { duration: 380, delay: Math.min(i * 45, 400), easing: 'ease-out' }));
   };
   $('rematch').onclick = rematch;
@@ -491,6 +603,15 @@ input.spot { width: 120px; border: 0; user-select: text; }
   $('win-new').onclick = settled(() => show('setup'));
   $('back').onclick = () => show('game');
 
+  $('mute').onclick = () => {
+    muted = !muted;
+    try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) { /* this visit only */ }
+    showMute();
+    if (!muted) sound.hit(1);
+  };
+  showMute();
+  // Flying balls widen the list for a moment; never let it slide sideways.
+  $('board').onscroll = () => { if ($('board').scrollLeft) $('board').scrollLeft = 0; };
   $('champ-crown').innerHTML = CROWN;
   buildRack();
   if (state) { buildBoard(); show('game'); } else show('setup');
