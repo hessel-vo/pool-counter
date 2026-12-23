@@ -307,6 +307,28 @@ input.spot { width: 120px; border: 0; user-select: text; }
     $('mute').innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5Z" fill="currentColor"/><path d="${muted ? 'm16 9.5 5 5m0-5-5 5' : 'M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11'}"/></svg>`;
   }
 
+  // Keep the screen on while the scores are showing. After 30 minutes without a tap the phone may sleep as usual.
+  const IDLE = 30 * 60 * 1000;
+  let lock = null, asking = false, idleTimer = 0;
+  const wanted = () => !$('game').hidden && document.visibilityState === 'visible';
+  async function stayAwake() {
+    clearTimeout(idleTimer);
+    if (!wanted()) { letSleep(); return; }
+    idleTimer = setTimeout(letSleep, IDLE);
+    if (lock || asking || !navigator.wakeLock) return;
+    asking = true;
+    try {
+      const got = await navigator.wakeLock.request('screen');
+      lock = got;
+      got.addEventListener('release', () => { if (lock === got) lock = null; });
+      if (!wanted()) letSleep();
+    } catch (e) { /* not allowed here, or battery saver: the next tap tries again */ }
+    asking = false;
+  }
+  function letSleep() { clearTimeout(idleTimer); if (lock) { const l = lock; lock = null; l.release().catch(() => {}); } }
+  document.addEventListener('visibilitychange', stayAwake);
+  document.addEventListener('click', stayAwake);
+
   function buildRack() {
     let n = 0;
     for (let r = 1; r <= 5; r++) {
@@ -335,6 +357,7 @@ input.spot { width: 120px; border: 0; user-select: text; }
     $('setup').hidden = view !== 'setup';
     $('game').hidden = view !== 'game';
     $('back').hidden = !state;
+    stayAwake();
   }
 
   const icon = plus => `<svg viewBox="0 0 34 34" aria-hidden="true"><path d="M6 17H28${plus ? 'M17 6V28' : ''}"/></svg>`;
